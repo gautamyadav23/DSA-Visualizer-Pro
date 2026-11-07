@@ -1,0 +1,33 @@
+# Virtual environments
+dsavisualizer/
+venv/
+backend/venv/
+__pycache__/
+.pytest_cache/
+
+# Python
+*.pyc
+*.pyo
+
+# Environment secrets
+.env
+backend/.env
+frontend/.env
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local documentation binaries
+documentation/
+
+# IDE
+.vscode/
+
+# Node / Frontend build
+node_modules/
+frontend/node_modules/
+frontend/dist/
+backend/agent/__pycache__/
+backend/analysis/__pycache__/
+backend/security/__pycache__/
