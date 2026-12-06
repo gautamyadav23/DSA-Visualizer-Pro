@@ -211,7 +211,7 @@ export default function ReviewPanel({ editorRef, playback, isDarkMode }) {
             top: 0,
             right: 0,
             width: '480px',
-            maxWidth: '92vw',
+            maxWidth: '95vw',
             height: '100vh',
             background: 'var(--bg-sidebar)',
             borderLeft: '1px solid var(--border-color)',
