@@ -13,8 +13,10 @@ import MatrixVisualizer from './components/visualizers/MatrixVisualizer';
 import ReviewPanel from './ai-review/ReviewPanel';
 import './ai-review/annotation-styles.css';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
-const WS_BASE_URL = API_BASE_URL.replace(/^http/i, 'ws');
+const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '/api' : 'http://127.0.0.1:8000');
+const WS_BASE_URL = API_BASE_URL.startsWith('http')
+  ? API_BASE_URL.replace(/^http/i, 'ws')
+  : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}${API_BASE_URL}`;
 
 const SPEED_PRESETS = [
   { label: '0.5x', delay: 600 },
@@ -701,6 +703,37 @@ export default function App() {
     setWaitingInputPrompt(null);
   };
 
+  const runIdeViaHttpFallback = async (code) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          input_array: [],
+          algorithm: '',
+          stdin: stdinInput,
+        }),
+      });
+      const data = await response.json();
+      if (data.error) {
+        showEditorError(data.error, data.error_line, data.error_type);
+        const errorSummary = `❌ ${data.error_type || 'Error'}${data.error_line ? ` (Line ${data.error_line})` : ''}: ${data.error}`;
+        const combinedOutput = data.console_output
+          ? `${data.console_output.trimEnd()}\n\n${errorSummary}`
+          : errorSummary;
+        setConsoleOutput(combinedOutput);
+      } else {
+        setConsoleOutput(data.console_output ? data.console_output : '(Program finished with no output)');
+      }
+    } catch {
+      showEditorError(`Network error: Could not connect to backend server at ${API_BASE_URL}.`, null, 'ConnectionError');
+    } finally {
+      setIsRunningIde(false);
+      setWaitingInputPrompt(null);
+    }
+  };
+
   const runIdeInteractive = (code) => {
     if (wsRef.current) {
       try { wsRef.current.close(); } catch {}
@@ -711,10 +744,13 @@ export default function App() {
     setWaitingInputPrompt(null);
     setTerminalInputValue('');
 
+    let opened = false;
+    let finished = false;
     const ws = new WebSocket(`${WS_BASE_URL}/ws/run`);
     wsRef.current = ws;
 
     ws.onopen = () => {
+      opened = true;
       ws.send(JSON.stringify({ code, stdin: stdinInput }));
     };
 
@@ -731,6 +767,7 @@ export default function App() {
         setConsoleOutput(prev => (prev ? `${prev.trimEnd()}\n\n${errorSummary}` : errorSummary));
         setWaitingInputPrompt(null);
       } else if (msg.type === 'done') {
+        finished = true;
         setIsRunningIde(false);
         setWaitingInputPrompt(null);
         setConsoleOutput(prev => (prev === '' ? '(Program finished with no output)' : prev));
@@ -739,12 +776,22 @@ export default function App() {
     };
 
     ws.onerror = () => {
+      if (!opened && !finished) {
+        finished = true;
+        runIdeViaHttpFallback(code);
+        return;
+      }
       setIsRunningIde(false);
       setWaitingInputPrompt(null);
-      showEditorError("WebSocket connection failed. Is the backend server running on port 8000?", null, "ConnectionError");
+      showEditorError("WebSocket connection failed. Is the backend server running?", null, "ConnectionError");
     };
 
     ws.onclose = () => {
+      if (!opened && !finished) {
+        finished = true;
+        runIdeViaHttpFallback(code);
+        return;
+      }
       setIsRunningIde(false);
       setWaitingInputPrompt(null);
     };

@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import Editor from '@monaco-editor/react';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+const API_BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '/api' : 'http://127.0.0.1:8000');
 
 /* ─────────────────────────── helpers ─────────────────────────── */
 const RISK_COLOR = { HIGH: '#f43f5e', MEDIUM: '#fbbf24', LOW: '#10b981' };
