@@ -1,4 +1,5 @@
 import ast
+import builtins
 import inspect
 import io
 import queue
@@ -61,6 +62,24 @@ def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
     return __import__(name, globals, locals, fromlist, level)
 
 
+_SAFE_DUNDER_ATTRS = frozenset({
+    "__init__",
+    "__str__",
+    "__repr__",
+    "__len__",
+    "__iter__",
+    "__next__",
+    "__eq__",
+    "__ne__",
+    "__lt__",
+    "__le__",
+    "__gt__",
+    "__ge__",
+    "__hash__",
+    "__contains__",
+})
+
+
 def _validate_code_ast(tree: ast.AST) -> None:
     """Inspect user AST to block unsafe imports, calls, and dunder attribute access."""
     for node in ast.walk(tree):
@@ -86,7 +105,11 @@ def _validate_code_ast(tree: ast.AST) -> None:
                     node.lineno,
                 )
         elif isinstance(node, ast.Attribute):
-            if node.attr.startswith("__") and node.attr.endswith("__"):
+            if (
+                node.attr.startswith("__")
+                and node.attr.endswith("__")
+                and node.attr not in _SAFE_DUNDER_ATTRS
+            ):
                 raise SandboxSecurityError(
                     f"Access to dunder attribute '{node.attr}' is blocked in the sandbox.",
                     node.lineno,
@@ -116,6 +139,12 @@ def _make_safe_input(stdin_text: str, captured_output: io.StringIO):
 def _build_safe_scope(stdin_text: str = "", captured_output: io.StringIO | None = None) -> dict:
     """Create a restricted execution global scope with safe DSA builtins."""
     safe_builtins = {
+        "__build_class__": builtins.__build_class__,
+        "object": object,
+        "super": super,
+        "property": property,
+        "staticmethod": staticmethod,
+        "classmethod": classmethod,
         "print": print,
         "input": _make_safe_input(stdin_text, captured_output or io.StringIO()),
         "len": len,
@@ -145,14 +174,27 @@ def _build_safe_scope(stdin_text: str = "", captured_output: io.StringIO | None 
         "divmod": divmod,
         "chr": chr,
         "ord": ord,
+        "repr": repr,
+        "hash": hash,
+        "id": id,
+        "slice": slice,
+        "iter": iter,
+        "next": next,
         "isinstance": isinstance,
+        "issubclass": issubclass,
+        "hasattr": hasattr,
         "type": type,
         "ValueError": ValueError,
         "IndexError": IndexError,
         "KeyError": KeyError,
+        "AttributeError": AttributeError,
         "ZeroDivisionError": ZeroDivisionError,
         "TypeError": TypeError,
         "RuntimeError": RuntimeError,
+        "StopIteration": StopIteration,
+        "NotImplementedError": NotImplementedError,
+        "AssertionError": AssertionError,
+        "LookupError": LookupError,
         "EOFError": EOFError,
         "Exception": Exception,
         "__import__": _safe_import,

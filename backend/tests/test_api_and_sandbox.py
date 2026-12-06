@@ -212,3 +212,36 @@ while True:
         assert "Too low" in joined
         assert "Too high" in joined
         assert "Correct!" in joined
+
+
+def test_python_classes_and_oop_work_in_sandbox():
+    code = """
+class Base:
+    def __init__(self):
+        self.stack = []
+
+class Stack(Base):
+    def __init__(self):
+        super().__init__()
+
+    def push(self, val):
+        self.stack.append(val)
+        print(val, "pushed into stack")
+
+    def pop(self):
+        if not self.stack:
+            print("Stack Underflow!")
+        else:
+            print(self.stack.pop(), "popped from stack")
+
+s = Stack()
+s.push(10)
+s.push(20)
+s.pop()
+"""
+    res = client.post("/run", json={"code": code, "input_array": [], "algorithm": ""})
+    assert res.status_code == 200
+    data = res.json()
+    assert "error" not in data
+    assert "10 pushed into stack" in data["console_output"]
+    assert "20 popped from stack" in data["console_output"]
