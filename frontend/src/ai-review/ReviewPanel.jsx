@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import Editor from '@monaco-editor/react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
@@ -114,6 +115,7 @@ export default function ReviewPanel({ editorRef, playback, isDarkMode }) {
   const handleReview = async () => {
     const code = editorRef?.current?.getValue?.() || '';
     if (!code.trim()) {
+      setIsOpen(true);
       setError('No code in the editor to review.');
       return;
     }
@@ -145,7 +147,12 @@ export default function ReviewPanel({ editorRef, playback, isDarkMode }) {
 
       setReport(data);
     } catch (e) {
-      setError(e.message || 'Unknown error occurred.');
+      const msg = e?.message || 'Unknown error occurred.';
+      setError(
+        msg === 'Failed to fetch'
+          ? `Could not connect to backend API at ${API_BASE_URL}. Make sure uvicorn is running on port 8000.`
+          : msg
+      );
     } finally {
       setIsLoading(false);
     }
@@ -195,8 +202,8 @@ export default function ReviewPanel({ editorRef, playback, isDarkMode }) {
         )}
       </button>
 
-      {/* Slide-in panel */}
-      {isOpen && (
+      {/* Slide-in panel rendered in document.body so backdrop-filter ancestors do not trap position:fixed */}
+      {isOpen && createPortal(
         <div
           id="ai-review-panel"
           style={{
@@ -204,10 +211,11 @@ export default function ReviewPanel({ editorRef, playback, isDarkMode }) {
             top: 0,
             right: 0,
             width: '480px',
+            maxWidth: '92vw',
             height: '100vh',
-            background: 'var(--bg-panel)',
+            background: 'var(--bg-sidebar)',
             borderLeft: '1px solid var(--border-color)',
-            boxShadow: '-8px 0 40px rgba(0,0,0,0.15)',
+            boxShadow: '-8px 0 40px rgba(0,0,0,0.35)',
             zIndex: 1000,
             display: 'flex',
             flexDirection: 'column',
@@ -396,7 +404,8 @@ export default function ReviewPanel({ editorRef, playback, isDarkMode }) {
               </>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );

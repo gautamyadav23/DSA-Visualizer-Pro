@@ -54,7 +54,7 @@ def generate_report(code: str, tool_outputs: dict) -> dict:
                         max_output_tokens=8192,
                     ),
                 )
-                raw_text = response.text.strip()
+                raw_text = (response.text or "").strip()
                 report = json.loads(raw_text)
                 return report
                 

@@ -289,7 +289,7 @@ def code_refactor(code: str) -> str:
                             max_output_tokens=2048,
                         ),
                     )
-                    raw = response.text.strip()
+                    raw = (response.text or "").strip()
                     # Strip markdown code fences if model wraps them
                     if raw.startswith("```"):
                         raw = re.sub(r"^```[a-z]*\n?", "", raw)
