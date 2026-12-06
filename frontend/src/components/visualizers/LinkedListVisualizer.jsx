@@ -16,6 +16,11 @@ export default function LinkedListVisualizer({ linkedList, playback }) {
       padding: '20px',
       height: '100%'
     }}>
+      {linkedList.length === 0 && (
+        <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', textAlign: 'center', padding: '24px' }}>
+          Linked List is empty — enter a number on the left and click <strong>Insert End</strong>.
+        </div>
+      )}
       {linkedList.map((value, index) => {
         let boxBg = 'linear-gradient(135deg, #6f42c1, #5a32a3)';
         let boxShadow = '0 2px 8px rgba(111, 66, 193, 0.3)';

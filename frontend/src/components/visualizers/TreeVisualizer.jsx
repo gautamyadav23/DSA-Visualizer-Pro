@@ -57,6 +57,11 @@ export default function TreeVisualizer({ tree, playback }) {
         overflow: 'auto'
       }}
     >
+      {!tree && (
+        <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', textAlign: 'center', paddingTop: '140px' }}>
+          Binary Search Tree is empty — insert numbers like <code>50</code>, <code>30</code>, <code>70</code> on the left.
+        </div>
+      )}
       {tree && (
         <>
           <svg style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>

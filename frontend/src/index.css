@@ -821,19 +821,18 @@ button.btn-secondary:disabled {
 
 /* Variable Watcher Panel overlay */
 .variable-watch-panel {
-  position: absolute;
-  top: 16px;
-  left: 16px;
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
-  max-width: 80%;
+  width: 100%;
+  margin-top: 4px;
   z-index: 5;
 }
 .var-pill {
   display: flex;
   align-items: center;
-  background: rgba(255, 255, 255, 0.85);
+  background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: 20px;
   padding: 4px 12px;
@@ -1704,17 +1703,17 @@ button.btn-secondary:disabled {
 
 .review-sub-tabs {
   display: flex;
-  gap: 0;
+  flex-wrap: wrap;
+  gap: 2px;
   border-bottom: 1px solid var(--border-color);
-  padding: 0 12px;
+  padding: 2px 10px 0;
   background: var(--bg-card);
-  overflow-x: auto;
   flex-shrink: 0;
 }
 
 .review-sub-tab {
-  padding: 10px 14px;
-  font-size: 0.78rem;
+  padding: 8px 10px;
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--text-muted);
   background: transparent;

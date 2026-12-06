@@ -21,6 +21,22 @@ def _resolve_tool_cmd(tool_name: str) -> list[str]:
     return [sys.executable, "-m", tool_name]
 
 
+def _tool_subprocess_kwargs() -> dict:
+    """Use temp dir for cwd/cache so stevedore/bandit never stall on workspace or AppData locks."""
+    tmp_dir = tempfile.gettempdir()
+    env = os.environ.copy()
+    env["LOCALAPPDATA"] = tmp_dir
+    env["XDG_CACHE_HOME"] = tmp_dir
+    return {
+        "cwd": tmp_dir,
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "capture_output": True,
+        "text": True,
+        "timeout": 20,
+    }
+
+
 def run_ruff(code: str) -> list:
     """
     Write code to a temp file, run Ruff, return list of lint findings.
@@ -36,12 +52,7 @@ def run_ruff(code: str) -> list:
             tmp_path = f.name
 
         cmd = _resolve_tool_cmd("ruff") + ["check", "--output-format=json", tmp_path]
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
+        result = subprocess.run(cmd, **_tool_subprocess_kwargs())
 
         if result.stdout.strip():
             data = json.loads(result.stdout)
@@ -83,12 +94,7 @@ def run_bandit(code: str) -> list:
             tmp_path = f.name
 
         cmd = _resolve_tool_cmd("bandit") + ["-f", "json", "-q", tmp_path]
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
+        result = subprocess.run(cmd, **_tool_subprocess_kwargs())
 
         # Bandit returns exit code 1 when issues found — that's fine
         output = result.stdout.strip() or result.stderr.strip()

@@ -20,14 +20,18 @@ export default function GraphVisualizer({ graph, graphNodes, playback }) {
 
   const centerX = dimensions.width / 2;
   const centerY = dimensions.height / 2;
-  const radius = Math.min(centerX, centerY) - 50;
+  const radius = Math.max(60, Math.min(centerX, centerY) - 55);
 
   const positions = {};
   graphNodes.forEach((node, i) => {
-    const angle = (2 * Math.PI * i) / graphNodes.length;
-    const x = centerX + radius * Math.cos(angle) - 25;
-    const y = centerY + radius * Math.sin(angle) - 25;
-    positions[node] = { x, y };
+    if (graphNodes.length === 1) {
+      positions[node] = { x: centerX - 25, y: centerY - 25 };
+    } else {
+      const angle = (2 * Math.PI * i) / graphNodes.length - Math.PI / 2;
+      const x = centerX + radius * Math.cos(angle) - 25;
+      const y = centerY + radius * Math.sin(angle) - 25;
+      positions[node] = { x, y };
+    }
   });
 
   const currentStep = playback.currentStep;
@@ -46,7 +50,18 @@ export default function GraphVisualizer({ graph, graphNodes, playback }) {
         minHeight: '350px'
       }}
     >
+      {graphNodes.length === 0 && (
+        <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', textAlign: 'center', paddingTop: '140px' }}>
+          Graph is empty — add nodes (e.g. <code>A</code>, <code>B</code>, <code>C</code>) and connect edges on the left.
+        </div>
+      )}
+
       <svg style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
+        <defs>
+          <marker id="graph-arrow" markerWidth="10" markerHeight="7" refX="26" refY="3.5" orient="auto">
+            <polygon points="0 0, 10 3.5, 0 7" fill="rgba(148, 163, 184, 0.7)" />
+          </marker>
+        </defs>
         {Object.keys(graph).map((from) =>
           (graph[from] || []).map((to, edgeIdx) => {
             if (!positions[from] || !positions[to]) return null;
@@ -57,8 +72,9 @@ export default function GraphVisualizer({ graph, graphNodes, playback }) {
                 y1={positions[from].y + 25}
                 x2={positions[to].x + 25}
                 y2={positions[to].y + 25}
-                stroke="rgba(148, 163, 184, 0.4)"
+                stroke="rgba(148, 163, 184, 0.5)"
                 strokeWidth="2"
+                markerEnd="url(#graph-arrow)"
               />
             );
           })

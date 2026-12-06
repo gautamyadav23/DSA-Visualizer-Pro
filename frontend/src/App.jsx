@@ -452,10 +452,14 @@ export default function App() {
     if (mode === 'ide' && editorRef.current) {
       setIdeCode(editorRef.current.getValue());
     }
+    if (isRunningIde) {
+      stopIdeExecution();
+    }
 
     setMode(newMode);
     playback.stop();
     clearEditorErrors();
+    clearAiAnnotations();
     setConsoleOutput('');
     setConsoleVisible(false);
 
@@ -846,6 +850,7 @@ export default function App() {
   const runAiReview = async () => {
     const code = editorRef.current ? editorRef.current.getValue() : editorValue;
     if (!code.trim()) {
+      setActiveRightTab('review');
       setReviewError('No code in the editor to review.');
       return;
     }
@@ -881,7 +886,12 @@ export default function App() {
         applyAiAnnotations(data.annotations);
       }
     } catch (e) {
-      setReviewError(e.message || 'Unknown error occurred.');
+      const msg = e?.message || 'Unknown error occurred.';
+      setReviewError(
+        msg === 'Failed to fetch'
+          ? `Could not connect to backend API at ${API_BASE_URL}. Make sure uvicorn is running on port 8000.`
+          : msg
+      );
     } finally {
       setReviewLoading(false);
     }
@@ -1017,6 +1027,10 @@ export default function App() {
   const handleLLSearch = () => {
     if (llValue.trim() === '') return;
     const target = Number(llValue.trim());
+    if (isNaN(target)) {
+      setLlStatus('Please enter a valid number.');
+      return;
+    }
     setLlValue('');
     setLlStatus(`Searching for ${target}...`);
 
@@ -1195,7 +1209,7 @@ export default function App() {
     if (nodeValue.trim() === '') return;
     const node = nodeValue.trim();
     if (graphNodes.includes(node)) {
-      alert("Node already exists!");
+      setGraphStatus(`Node "${node}" already exists.`);
       return;
     }
 
@@ -1211,7 +1225,7 @@ export default function App() {
     const to = edgeTo.trim();
 
     if (!from || !to || !graph[from] || !graph[to]) {
-      alert("Both nodes must exist in the graph!");
+      setGraphStatus('Both "From" and "To" nodes must exist in the graph first.');
       return;
     }
 
