@@ -1884,7 +1884,9 @@ export default function App() {
                     onMount={handleEditorDidMount}
                     options={{
                       automaticLayout: true,
-                      fontSize: 14,
+                      fontSize: 13,
+                      wordWrap: 'on',
+                      lineNumbersMinChars: 3,
                       fontFamily: "'Fira Code', var(--font-mono), monospace",
                       fontLigatures: true,
                       minimap: { enabled: false },
