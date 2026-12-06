@@ -14,6 +14,65 @@ import ReviewPanel from './ai-review/ReviewPanel';
 import './ai-review/annotation-styles.css';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+const WS_BASE_URL = API_BASE_URL.replace(/^http/i, 'ws');
+
+const SPEED_PRESETS = [
+  { label: '0.5x', delay: 600 },
+  { label: '1x', delay: 300 },
+  { label: '2x', delay: 150 },
+  { label: '4x', delay: 75 },
+];
+
+const ALGO_INFO = {
+  bubble_sort: {
+    name: 'Bubble Sort',
+    best: 'O(n)',
+    avg: 'O(n²)',
+    worst: 'O(n²)',
+    space: 'O(1)',
+    summary: 'Repeatedly compares adjacent pairs and swaps them if out of order, bubbling the largest element to the end each pass.',
+  },
+  selection_sort: {
+    name: 'Selection Sort',
+    best: 'O(n²)',
+    avg: 'O(n²)',
+    worst: 'O(n²)',
+    space: 'O(1)',
+    summary: 'Finds the minimum element from the unsorted suffix in each pass and swaps it into its sorted position.',
+  },
+  insertion_sort: {
+    name: 'Insertion Sort',
+    best: 'O(n)',
+    avg: 'O(n²)',
+    worst: 'O(n²)',
+    space: 'O(1)',
+    summary: 'Builds the sorted prefix one item at a time by shifting larger elements right until the current item fits.',
+  },
+  merge_sort: {
+    name: 'Merge Sort',
+    best: 'O(n log n)',
+    avg: 'O(n log n)',
+    worst: 'O(n log n)',
+    space: 'O(n)',
+    summary: 'Divide-and-conquer: splits the array into halves recursively, sorts each half, and merges them back in order.',
+  },
+  quick_sort: {
+    name: 'Quick Sort',
+    best: 'O(n log n)',
+    avg: 'O(n log n)',
+    worst: 'O(n²)',
+    space: 'O(log n)',
+    summary: 'Partitions elements around a pivot so smaller values move left and larger values move right, then sorts both sides.',
+  },
+  heap_sort: {
+    name: 'Heap Sort',
+    best: 'O(n log n)',
+    avg: 'O(n log n)',
+    worst: 'O(n log n)',
+    space: 'O(1)',
+    summary: 'Builds a max-heap and repeatedly extracts the maximum root to the end of the array.',
+  },
+};
 
 const IDE_SNIPPETS = {
   linear_search: `# DSA Visualizer Playground
@@ -254,6 +313,12 @@ export default function App() {
   const [reviewError, setReviewError] = useState(null);
   const [backendStatus, setBackendStatus] = useState('checking'); // 'online' | 'offline' | 'checking'
   const [ideSnippet, setIdeSnippet] = useState('linear_search');
+  const [stdinInput, setStdinInput] = useState('');
+  const [isRunningIde, setIsRunningIde] = useState(false);
+  const [waitingInputPrompt, setWaitingInputPrompt] = useState(null);
+  const [terminalInputValue, setTerminalInputValue] = useState('');
+  const wsRef = useRef(null);
+  const terminalInputRef = useRef(null);
 
   const [algorithm, setAlgorithm] = useState('bubble_sort');
   const [editorValue, setEditorValue] = useState(DEFAULT_PLAYGROUND_CODE);
@@ -615,31 +680,98 @@ export default function App() {
   }, []);
 
   /* -------------------- CODE EXECUTION -------------------- */
+  const stopIdeExecution = () => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'stop' }));
+    }
+    setIsRunningIde(false);
+    setWaitingInputPrompt(null);
+  };
+
+  const handleTerminalInputSubmit = (e) => {
+    e.preventDefault();
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+    const val = terminalInputValue;
+    wsRef.current.send(JSON.stringify({ type: 'stdin', value: val }));
+    setTerminalInputValue('');
+    setWaitingInputPrompt(null);
+  };
+
+  const runIdeInteractive = (code) => {
+    if (wsRef.current) {
+      try { wsRef.current.close(); } catch {}
+    }
+    setActiveRightTab('console');
+    setConsoleOutput('');
+    setIsRunningIde(true);
+    setWaitingInputPrompt(null);
+    setTerminalInputValue('');
+
+    const ws = new WebSocket(`${WS_BASE_URL}/ws/run`);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ code, stdin: stdinInput }));
+    };
+
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.type === 'stdout') {
+        setConsoleOutput(prev => prev + msg.data);
+      } else if (msg.type === 'input_request') {
+        setWaitingInputPrompt(msg.prompt || '');
+        setTimeout(() => terminalInputRef.current?.focus(), 30);
+      } else if (msg.type === 'error') {
+        showEditorError(msg.error, msg.error_line, msg.error_type);
+        const errorSummary = `❌ ${msg.error_type || 'Error'}${msg.error_line ? ` (Line ${msg.error_line})` : ''}: ${msg.error}`;
+        setConsoleOutput(prev => (prev ? `${prev.trimEnd()}\n\n${errorSummary}` : errorSummary));
+        setWaitingInputPrompt(null);
+      } else if (msg.type === 'done') {
+        setIsRunningIde(false);
+        setWaitingInputPrompt(null);
+        setConsoleOutput(prev => (prev === '' ? '(Program finished with no output)' : prev));
+        ws.close();
+      }
+    };
+
+    ws.onerror = () => {
+      setIsRunningIde(false);
+      setWaitingInputPrompt(null);
+      showEditorError("WebSocket connection failed. Is the backend server running on port 8000?", null, "ConnectionError");
+    };
+
+    ws.onclose = () => {
+      setIsRunningIde(false);
+      setWaitingInputPrompt(null);
+    };
+  };
+
   const runSortingCode = async () => {
     playback.stop();
     clearEditorErrors();
 
     const isIde = mode === 'ide';
     const code = editorRef.current ? editorRef.current.getValue() : editorValue;
-    
-    let parsedArray = [];
-    if (!isIde) {
-      if (!arrayInputValue.trim()) {
-        showEditorError("Please enter comma-separated numbers for the array input.", null, "ValidationError");
-        return;
-      }
-      parsedArray = arrayInputValue
-        .split(',')
-        .map(num => Number(num.trim()))
-        .filter(val => !isNaN(val));
-      if (parsedArray.length === 0) {
-        showEditorError("Array input must contain at least one valid number.", null, "ValidationError");
-        return;
-      }
-      setArrayInput(parsedArray);
-    } else {
-      setActiveRightTab('console');
+
+    if (isIde) {
+      runIdeInteractive(code);
+      return;
     }
+
+    let parsedArray = [];
+    if (!arrayInputValue.trim()) {
+      showEditorError("Please enter comma-separated numbers for the array input.", null, "ValidationError");
+      return;
+    }
+    parsedArray = arrayInputValue
+      .split(',')
+      .map(num => Number(num.trim()))
+      .filter(val => !isNaN(val));
+    if (parsedArray.length === 0) {
+      showEditorError("Array input must contain at least one valid number.", null, "ValidationError");
+      return;
+    }
+    setArrayInput(parsedArray);
 
     try {
       const response = await fetch(`${API_BASE_URL}/run`, {
@@ -648,7 +780,8 @@ export default function App() {
         body: JSON.stringify({
           code: code,
           input_array: parsedArray,
-          algorithm: isIde ? "" : algorithm
+          algorithm: isIde ? "" : algorithm,
+          stdin: isIde ? stdinInput : ""
         })
       });
 
@@ -656,12 +789,16 @@ export default function App() {
 
       if (data.error) {
         showEditorError(data.error, data.error_line, data.error_type);
-        setConsoleOutput(data.console_output || '');
-        if (data.console_output && !isIde) setConsoleVisible(true);
+        const errorSummary = `❌ ${data.error_type || 'Error'}${data.error_line ? ` (Line ${data.error_line})` : ''}: ${data.error}`;
+        const combinedOutput = data.console_output
+          ? `${data.console_output.trimEnd()}\n\n${errorSummary}`
+          : errorSummary;
+        setConsoleOutput(combinedOutput);
+        if (!isIde) setConsoleVisible(true);
         return;
       }
 
-      setConsoleOutput(data.console_output || '');
+      setConsoleOutput(isIde && !data.console_output ? '(Program finished with no output)' : (data.console_output || ''));
       if (data.console_output && !isIde) setConsoleVisible(true);
 
       if (isIde) {
@@ -1640,9 +1777,14 @@ export default function App() {
                     <option value="bfs_graph">Snippet: Graph BFS</option>
                     <option value="security_demo">Snippet: Security & Lint Demo</option>
                   </select>
-                  <button className="btn-primary" onClick={runSortingCode}>
-                    <svg className="run-icon" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> Run
+                  <button className="btn-primary" onClick={runSortingCode} disabled={isRunningIde}>
+                    <svg className="run-icon" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg> {isRunningIde ? 'Running…' : 'Run'}
                   </button>
+                  {isRunningIde && (
+                    <button className="btn-action danger" onClick={stopIdeExecution} style={{ padding: '8px 14px' }}>
+                      ⏹ Stop
+                    </button>
+                  )}
                   <button className="btn-secondary btn-ai-review" onClick={runAiReview} disabled={reviewLoading}>
                     {reviewLoading ? (
                       <>
@@ -1699,6 +1841,16 @@ export default function App() {
                   />
                 </div>
               </div>
+              {errorToast && (
+                <div className="error-toast" style={{ marginTop: '10px' }}>
+                  <div className="error-toast-header">
+                    <span className="error-badge">{errorToast.errorType || 'Error'}</span>
+                    <button className="error-dismiss" onClick={clearEditorErrors}>✕</button>
+                  </div>
+                  <pre className="error-message">{errorToast.message}</pre>
+                  {errorToast.line && <span className="error-location">Line {errorToast.line}</span>}
+                </div>
+              )}
             </div>
 
             {/* Playground Output Panel */}
@@ -1720,7 +1872,42 @@ export default function App() {
 
               <div className="output-content">
                 {activeRightTab === 'console' && (
-                  <div className="console-tab-content">
+                  <div className="console-tab-content" style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '10px' }}>
+                    <div style={{
+                      borderBottom: '1px solid var(--border-color)',
+                      paddingBottom: '10px',
+                    }}>
+                      <label
+                        htmlFor="ide-stdin"
+                        style={{
+                          display: 'block',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          color: 'var(--text-secondary)',
+                          marginBottom: '6px',
+                        }}
+                      >
+                        Program Input (stdin — one line per <code>input()</code> call)
+                      </label>
+                      <textarea
+                        id="ide-stdin"
+                        rows={3}
+                        value={stdinInput}
+                        onChange={(e) => setStdinInput(e.target.value)}
+                        placeholder="Optional: enter inputs here (e.g. 50↵25↵42)"
+                        style={{
+                          width: '100%',
+                          resize: 'vertical',
+                          background: 'var(--bg-input)',
+                          color: 'var(--text-primary)',
+                          border: '1px solid var(--border-color)',
+                          borderRadius: '8px',
+                          padding: '8px 10px',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '0.82rem',
+                        }}
+                      />
+                    </div>
                     {consoleOutput && (
                       <div className="console-tab-actions">
                         <button className="console-clear-btn" onClick={() => setConsoleOutput('')}>
@@ -1729,12 +1916,40 @@ export default function App() {
                       </div>
                     )}
                     {consoleOutput ? (
-                      <pre className="console-body inline-console">{consoleOutput}</pre>
+                      <pre className="console-body inline-console" style={{ flex: 1, overflowY: 'auto' }}>{consoleOutput}</pre>
                     ) : (
                       <div className="console-empty">
                         <span style={{ fontSize: '2rem', display: 'block', marginBottom: '8px' }}>⌨</span>
                         Run output will be displayed here. Click the "Run" button to execute.
                       </div>
+                    )}
+                    {waitingInputPrompt !== null && (
+                      <form
+                        onSubmit={handleTerminalInputSubmit}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '10px 12px',
+                          borderRadius: '8px',
+                          background: 'rgba(99, 102, 241, 0.12)',
+                          border: '1px solid rgba(99, 102, 241, 0.35)',
+                        }}
+                      >
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.82rem', color: 'var(--primary)', fontWeight: 600 }}>
+                          ❯ {waitingInputPrompt || 'Enter input:'}
+                        </span>
+                        <input
+                          ref={terminalInputRef}
+                          value={terminalInputValue}
+                          onChange={(e) => setTerminalInputValue(e.target.value)}
+                          placeholder="Type input and press Enter…"
+                          style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: '0.84rem', padding: '6px 10px' }}
+                        />
+                        <button type="submit" className="btn-action" style={{ whiteSpace: 'nowrap' }}>
+                          Send ↵
+                        </button>
+                      </form>
                     )}
                   </div>
                 )}
@@ -2106,7 +2321,7 @@ export default function App() {
                   <div className="control-group">
                 <div className="config-header">
                   <div className="select-wrapper">
-                    <label htmlFor="algorithm">Load Template</label>
+                    <label htmlFor="algorithm">Algorithm Template</label>
                     <select id="algorithm" value={algorithm} onChange={(e) => handleTemplateChange(e.target.value)}>
                       <option value="" disabled>Choose Algorithm...</option>
                       <option value="bubble_sort">Bubble Sort</option>
@@ -2118,6 +2333,18 @@ export default function App() {
                     </select>
                   </div>
                 </div>
+
+                {ALGO_INFO[algorithm] && (
+                  <div className="algo-guide-card">
+                    <div className="algo-guide-badges">
+                      <span className="algo-guide-badge">Best: {ALGO_INFO[algorithm].best}</span>
+                      <span className="algo-guide-badge">Avg: {ALGO_INFO[algorithm].avg}</span>
+                      <span className="algo-guide-badge">Worst: {ALGO_INFO[algorithm].worst}</span>
+                      <span className="algo-guide-badge">Space: {ALGO_INFO[algorithm].space}</span>
+                    </div>
+                    <div style={{ lineHeight: 1.45 }}>{ALGO_INFO[algorithm].summary}</div>
+                  </div>
+                )}
 
                 {/* Monaco Editor Wrapper */}
                 <div className="editor-container">
@@ -2136,15 +2363,20 @@ export default function App() {
                   </div>
                   <div className="monaco-instance">
                     <Editor
-                      height="320px"
+                      height="300px"
                       language="python"
                       theme={isDarkMode ? "vs-dark" : "vs"}
                       value={editorValue}
                       onMount={handleEditorDidMount}
                       options={{
                         automaticLayout: true,
-                        fontSize: 14,
-                        minimap: { enabled: false }
+                        fontSize: 13,
+                        wordWrap: 'on',
+                        lineNumbersMinChars: 3,
+                        folding: false,
+                        minimap: { enabled: false },
+                        padding: { top: 10, bottom: 10 },
+                        scrollBeyondLastLine: false,
                       }}
                     />
                   </div>
@@ -2166,10 +2398,45 @@ export default function App() {
                         className="btn-outline"
                         onClick={handleRandomizeArray}
                         title="Generate random array"
-                        style={{ whiteSpace: 'nowrap', padding: '0 10px' }}
+                        style={{ whiteSpace: 'nowrap', padding: '0 12px' }}
                       >
                         🎲 Random
                       </button>
+                    </div>
+                  </div>
+
+                  <div className="speed-panel-row">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label htmlFor="leftPanelSpeed">Animation Speed</label>
+                      <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', color: 'var(--primary)', fontWeight: 600 }}>
+                        {(300 / playback.speed).toFixed(playback.speed === 75 || playback.speed === 600 || playback.speed === 300 || playback.speed === 150 ? 1 : 2).replace(/\.0$/, '')}x ({playback.speed}ms/step)
+                      </span>
+                    </div>
+                    <div className="speed-presets">
+                      {SPEED_PRESETS.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          className={`speed-preset-btn ${playback.speed === preset.delay ? 'active' : ''}`}
+                          onClick={() => playback.setSpeed(preset.delay)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      <span>Slow</span>
+                      <input
+                        type="range"
+                        id="leftPanelSpeed"
+                        min="50"
+                        max="1000"
+                        step="25"
+                        value={1050 - playback.speed}
+                        onChange={(e) => playback.setSpeed(1050 - Number(e.target.value))}
+                        style={{ flex: 1, accentColor: 'var(--primary)', cursor: 'pointer' }}
+                      />
+                      <span>Fast</span>
                     </div>
                   </div>
                   <div className="actions-row">
@@ -2438,13 +2705,14 @@ export default function App() {
                   />
                 </div>
                 <div className="speed-control">
-                  <label htmlFor="globalSpeed">Speed</label>
+                  <label htmlFor="globalSpeed">{(300 / playback.speed).toFixed(1).replace(/\.0$/, '')}x</label>
                   <input
                     type="range"
                     id="globalSpeed"
-                    min="50" max="1000" step="50"
-                    value={playback.speed}
-                    onChange={(e) => playback.setSpeed(Number(e.target.value))}
+                    title="Slow (left) to Fast (right)"
+                    min="50" max="1000" step="25"
+                    value={1050 - playback.speed}
+                    onChange={(e) => playback.setSpeed(1050 - Number(e.target.value))}
                   />
                 </div>
               </div>

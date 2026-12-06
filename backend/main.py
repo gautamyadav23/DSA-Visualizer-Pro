@@ -1,12 +1,16 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from dotenv import load_dotenv
+import asyncio
 import os
+import queue
 import sys
+import threading
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from executor import execute_user_code
+from executor import execute_user_code, execute_user_code_interactive
 from models import CodeRequest, ReviewRequest
 
 load_dotenv()
@@ -39,7 +43,63 @@ def run_code(request: CodeRequest):
         request.code,
         request.input_array,
         request.algorithm,
+        request.stdin,
     )
+
+
+@app.websocket("/ws/run")
+async def run_code_ws(websocket: WebSocket):
+    """Interactive Python execution WebSocket supporting live stdout and input()."""
+    await websocket.accept()
+    loop = asyncio.get_running_loop()
+    out_queue: asyncio.Queue = asyncio.Queue()
+    stdin_queue: queue.Queue = queue.Queue()
+    cancel_event = threading.Event()
+
+    def emit_event(event: dict) -> None:
+        loop.call_soon_threadsafe(out_queue.put_nowait, event)
+
+    try:
+        init_msg = await websocket.receive_json()
+        code = init_msg.get("code", "")
+        stdin = init_msg.get("stdin", "")
+
+        worker = threading.Thread(
+            target=execute_user_code_interactive,
+            args=(code, stdin, stdin_queue, emit_event, cancel_event),
+            daemon=True,
+        )
+        worker.start()
+
+        async def receiver():
+            try:
+                while True:
+                    msg = await websocket.receive_json()
+                    msg_type = msg.get("type")
+                    if msg_type == "stdin":
+                        stdin_queue.put(msg.get("value", ""))
+                    elif msg_type == "stop":
+                        cancel_event.set()
+                        stdin_queue.put(None)
+                        break
+            except WebSocketDisconnect:
+                cancel_event.set()
+                stdin_queue.put(None)
+
+        recv_task = asyncio.create_task(receiver())
+        try:
+            while True:
+                event = await out_queue.get()
+                await websocket.send_json(event)
+                if event.get("type") == "done":
+                    break
+        finally:
+            cancel_event.set()
+            stdin_queue.put(None)
+            recv_task.cancel()
+    except WebSocketDisconnect:
+        cancel_event.set()
+        stdin_queue.put(None)
 
 
 @app.post("/review")

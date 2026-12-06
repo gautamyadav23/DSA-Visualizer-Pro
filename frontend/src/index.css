@@ -398,7 +398,7 @@ body {
 .main-content {
   flex: 1;
   display: grid;
-  grid-template-columns: 460px 1fr;
+  grid-template-columns: minmax(470px, 510px) 1fr;
   height: 100vh;
   overflow: hidden;
   background-color: var(--bg-app);
@@ -406,7 +406,7 @@ body {
 
 /* Control Panel (Left Side) */
 .control-panel {
-  padding: 20px;
+  padding: 16px;
   border-right: 1px solid var(--border-color);
   overflow-y: auto;
   display: flex;
@@ -419,7 +419,7 @@ body {
   backdrop-filter: blur(12px);
   border: 1px solid var(--border-color);
   border-radius: 14px;
-  padding: 20px;
+  padding: 16px;
   box-shadow: var(--shadow-md);
 }
 
@@ -452,8 +452,7 @@ label {
 }
 
 select,
-input[type="text"],
-input[type="number"],
+input:not([type="range"]),
 .input-sm {
   background: var(--bg-input);
   border: 1px solid var(--border-color);
@@ -534,7 +533,7 @@ input:focus,
 }
 
 .monaco-instance {
-  height: 320px;
+  height: 300px;
 }
 
 /* Form Footers and Action Buttons */
@@ -947,6 +946,74 @@ button.btn-secondary:disabled {
   width: 70px;
   cursor: pointer;
   accent-color: var(--primary);
+}
+
+.algo-guide-card {
+  background: rgba(99, 102, 241, 0.07);
+  border: 1px solid rgba(99, 102, 241, 0.18);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.algo-guide-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.algo-guide-badge {
+  background: rgba(99, 102, 241, 0.14);
+  color: var(--primary);
+  border: 1px solid rgba(99, 102, 241, 0.25);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.speed-panel-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(148, 163, 184, 0.06);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.speed-presets {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.speed-preset-btn {
+  flex: 1;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.speed-preset-btn:hover {
+  border-color: var(--primary);
+  color: var(--text-primary);
+}
+
+.speed-preset-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #fff;
 }
 
 /* -------------------- DATA STRUCTURE SPECIFIC STYLING -------------------- */

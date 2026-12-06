@@ -1,11 +1,14 @@
 from pydantic import BaseModel
-from typing import List, Any
+from typing import Any
+
 
 class CodeRequest(BaseModel):
     code: str
-    input_array: List[int]
-    algorithm: str
+    input_array: list[int] = []
+    algorithm: str = ""
+    stdin: str = ""
+
 
 class ReviewRequest(BaseModel):
     code: str
-    trace: List[Any] = []
+    trace: list[Any] = []

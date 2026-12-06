@@ -1,7 +1,9 @@
 import ast
 import inspect
 import io
+import queue
 import sys
+import threading
 import time
 import traceback
 from observable_array import ExecutionLimitError, ObservableArray
@@ -34,7 +36,6 @@ _BLOCKED_CALLS = frozenset({
     "getattr",
     "setattr",
     "delattr",
-    "input",
     "breakpoint",
     "exit",
     "quit",
@@ -92,10 +93,31 @@ def _validate_code_ast(tree: ast.AST) -> None:
                 )
 
 
-def _build_safe_scope() -> dict:
+def _make_safe_input(stdin_text: str, captured_output: io.StringIO):
+    """Create a non-blocking input() function backed by user-provided stdin lines."""
+    lines = iter(stdin_text.splitlines())
+
+    def safe_input(prompt: str = "") -> str:
+        if prompt:
+            captured_output.write(str(prompt))
+        try:
+            val = next(lines)
+        except StopIteration as exc:
+            raise EOFError(
+                "Program called input() without enough lines in Standard Input (stdin). "
+                "Add input lines in the Terminal Console 'Program Input (stdin)' box and click Run."
+            ) from exc
+        captured_output.write(f"{val}\n")
+        return val
+
+    return safe_input
+
+
+def _build_safe_scope(stdin_text: str = "", captured_output: io.StringIO | None = None) -> dict:
     """Create a restricted execution global scope with safe DSA builtins."""
     safe_builtins = {
         "print": print,
+        "input": _make_safe_input(stdin_text, captured_output or io.StringIO()),
         "len": len,
         "range": range,
         "enumerate": enumerate,
@@ -131,6 +153,7 @@ def _build_safe_scope() -> dict:
         "ZeroDivisionError": ZeroDivisionError,
         "TypeError": TypeError,
         "RuntimeError": RuntimeError,
+        "EOFError": EOFError,
         "Exception": Exception,
         "__import__": _safe_import,
     }
@@ -150,7 +173,7 @@ def _has_top_level_execution(tree: ast.Module) -> bool:
     return False
 
 
-def execute_user_code(user_code: str, input_array: list, algorithm: str) -> dict:
+def execute_user_code(user_code: str, input_array: list, algorithm: str, stdin: str = "") -> dict:
     """Compile, validate, and execute user Python code under step/time tracing limits."""
     if not user_code or not user_code.strip():
         return {
@@ -191,7 +214,7 @@ def execute_user_code(user_code: str, input_array: list, algorithm: str) -> dict
                 })
             return trace_lines
 
-        exec_scope = _build_safe_scope()
+        exec_scope = _build_safe_scope(stdin, captured_output)
         sys.stdout = captured_output
 
         # Trace top-level execution in IDE mode if top-level statements exist
@@ -279,3 +302,128 @@ def _extract_user_line(exc: Exception) -> int | None:
         if frame.filename == "<string>":
             return frame.lineno
     return None
+
+
+class _CallbackStream:
+    """File-like stdout stream that forwards writes immediately to an event callback."""
+
+    def __init__(self, emit_event):
+        self._emit = emit_event
+        self._buf = io.StringIO()
+
+    def write(self, text: str) -> int:
+        if text:
+            self._buf.write(text)
+            self._emit({"type": "stdout", "data": text})
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+    def getvalue(self) -> str:
+        return self._buf.getvalue()
+
+
+def execute_user_code_interactive(
+    user_code: str,
+    stdin: str,
+    stdin_queue: queue.Queue,
+    emit_event,
+    cancel_event: threading.Event,
+) -> None:
+    """Execute user Python code in IDE mode with live stdout streaming and interactive input()."""
+    if not user_code or not user_code.strip():
+        emit_event({
+            "type": "error",
+            "error": "Code cannot be empty. Please write a Python program before running.",
+            "error_line": None,
+            "error_type": "ValidationError",
+        })
+        emit_event({"type": "done"})
+        return
+
+    stream = _CallbackStream(emit_event)
+    old_stdout = sys.stdout
+    prefilled_lines = iter(stdin.splitlines())
+    turn_start = time.monotonic()
+    turn_steps = 0
+
+    def interactive_input(prompt: str = "") -> str:
+        nonlocal turn_start, turn_steps
+        if prompt:
+            stream.write(str(prompt))
+        try:
+            val = next(prefilled_lines)
+            stream.write(f"{val}\n")
+            turn_start = time.monotonic()
+            turn_steps = 0
+            return val
+        except StopIteration:
+            pass
+
+        emit_event({"type": "input_request", "prompt": str(prompt)})
+        wait_deadline = time.monotonic() + 300.0
+        while not cancel_event.is_set():
+            if time.monotonic() > wait_deadline:
+                raise TimeoutError("Timed out waiting for terminal input.")
+            try:
+                val = stdin_queue.get(timeout=0.1)
+                if val is None:
+                    raise InterruptedError("Execution stopped by user.")
+                stream.write(f"{val}\n")
+                turn_start = time.monotonic()
+                turn_steps = 0
+                return str(val)
+            except queue.Empty:
+                continue
+        raise InterruptedError("Execution stopped by user.")
+
+    def trace_interactive(frame, event, arg):
+        nonlocal turn_steps
+        if cancel_event.is_set():
+            raise InterruptedError("Execution stopped by user.")
+        if event == "line" and frame.f_code.co_filename == "<string>":
+            turn_steps += 1
+            if turn_steps > MAX_TRACE_STEPS:
+                raise ExecutionLimitError(
+                    f"Execution exceeded {MAX_TRACE_STEPS} steps without waiting for input (possible infinite loop)."
+                )
+            if time.monotonic() - turn_start > MAX_EXECUTION_SECONDS:
+                raise ExecutionLimitError(
+                    f"Execution timed out after {MAX_EXECUTION_SECONDS:.1f}s (possible infinite loop)."
+                )
+        return trace_interactive
+
+    try:
+        tree = ast.parse(user_code)
+        _validate_code_ast(tree)
+
+        exec_scope = _build_safe_scope(stdin, stream)
+        exec_scope["__builtins__"]["input"] = interactive_input
+        sys.stdout = stream
+
+        has_top_level = _has_top_level_execution(tree)
+        sys.settrace(trace_interactive)
+        exec(compile(tree, "<string>", "exec"), exec_scope)
+
+        if not has_top_level:
+            fns = [n.name for n in tree.body if isinstance(n, ast.FunctionDef)]
+            if fns and fns[-1] in exec_scope:
+                fn = exec_scope[fns[-1]]
+                if len(inspect.signature(fn).parameters) == 0:
+                    fn()
+
+    except SyntaxError as e:
+        emit_event({"type": "error", "error": str(e), "error_line": e.lineno, "error_type": "SyntaxError"})
+    except SandboxSecurityError as e:
+        emit_event({"type": "error", "error": str(e), "error_line": e.lineno, "error_type": "SandboxSecurityError"})
+    except InterruptedError as e:
+        emit_event({"type": "error", "error": str(e), "error_line": _extract_user_line(e), "error_type": "Stopped"})
+    except ExecutionLimitError as e:
+        emit_event({"type": "error", "error": str(e), "error_line": _extract_user_line(e), "error_type": "ExecutionLimitError"})
+    except Exception as e:
+        emit_event({"type": "error", "error": str(e), "error_line": _extract_user_line(e), "error_type": type(e).__name__})
+    finally:
+        sys.settrace(None)
+        sys.stdout = old_stdout
+        emit_event({"type": "done"})

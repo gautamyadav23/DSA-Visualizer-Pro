@@ -160,3 +160,55 @@ def run_expr(user_input):
     assert data["security"]["risk_level"] in {"MEDIUM", "HIGH"}
     assert len(data["security"]["findings"]) >= 1
     assert any(a["type"] == "security" for a in data["annotations"])
+
+
+def test_input_builtin_uses_stdin_and_raises_eoferror_when_empty():
+    code = """
+name = input("Name: ")
+age = int(input("Age: "))
+print(f"Hello {name}, {age}")
+"""
+    res = client.post("/run", json={"code": code, "input_array": [], "algorithm": "", "stdin": "Gautam\n21"})
+    assert res.status_code == 200
+    data = res.json()
+    assert "error" not in data
+    assert "Hello Gautam, 21" in data["console_output"]
+
+    res_empty = client.post("/run", json={"code": code, "input_array": [], "algorithm": "", "stdin": ""})
+    assert res_empty.status_code == 200
+    data_empty = res_empty.json()
+    assert data_empty["error_type"] == "EOFError"
+    assert "Name:" in data_empty["console_output"]
+
+
+def test_websocket_interactive_input_loop():
+    code = """
+secret = 7
+while True:
+    guess = int(input("Enter guess: "))
+    if guess < secret:
+        print("Too low")
+    elif guess > secret:
+        print("Too high")
+    else:
+        print("Correct!")
+        break
+"""
+    with client.websocket_connect("/ws/run") as ws:
+        ws.send_json({"code": code, "stdin": ""})
+        outputs = []
+        guesses = iter(["3", "10", "7"])
+        while True:
+            msg = ws.receive_json()
+            if msg["type"] == "stdout":
+                outputs.append(msg["data"])
+            elif msg["type"] == "input_request":
+                ws.send_json({"type": "stdin", "value": next(guesses)})
+            elif msg["type"] == "done":
+                break
+            elif msg["type"] == "error":
+                raise AssertionError(f"Unexpected error: {msg}")
+        joined = "".join(outputs)
+        assert "Too low" in joined
+        assert "Too high" in joined
+        assert "Correct!" in joined
