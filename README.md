@@ -195,3 +195,17 @@ npm run build
 ## Contributors
 
 Department of Information Technology, Acropolis Institute of Technology & Research, Indore (2025–2026) — **DSA Visualizer Pro with Agentic AI Code Review System**.
+
+---
+
+## Deploying Online (Render + Vercel)
+
+1. **Backend on Render**:
+   - Create a new **Blueprint** or **Web Service** on [Render](https://render.com) connected to `gautamyadav23/DSA-Visualizer-Pro` (uses [render.yaml](file:///c:/MajorProject/render.yaml) or [backend/Dockerfile](file:///c:/MajorProject/backend/Dockerfile)).
+   - Optionally add `GEMINI_API_KEY` in Environment Variables.
+   - Copy the deployed backend URL (e.g. `https://dsa-visualizer-pro-api.onrender.com`).
+
+2. **Frontend on Vercel**:
+   - Import `gautamyadav23/DSA-Visualizer-Pro` on [Vercel](https://vercel.com) with **Root Directory** set to `frontend` (uses [frontend/vercel.json](file:///c:/MajorProject/frontend/vercel.json)).
+   - Add environment variable: `VITE_API_URL=https://<your-render-service>.onrender.com`.
+   - Deploy. Both REST (`/run`, `/review`, `/health`) and WebSocket (`wss://.../ws/run`) automatically route to your Render backend.
